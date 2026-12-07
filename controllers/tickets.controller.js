@@ -223,18 +223,24 @@ const getTicketId = async (req, res = response) => {
                 .populate('ruta')
                 .populate('vendedor');
 
-                // 2. Extraemos todos los IDs y traemos TODOS sus pagos en 1 sola consulta ($in)
+                // 2. Extraemos todos los IDs y traemos solo pagos Pendientes o Confirmados
                 const ticketsIds = ticketsCliente.map(t => t._id);
-                pagosCliente = await Payment.find({ ticket: { $in: ticketsIds } })
-                    .populate('method')
-                    .sort({ fecha: 1 });
+                pagosCliente = await Payment.find({
+                    ticket: { $in: ticketsIds },
+                    estado: { $in: ['Pendiente', 'Confirmado'] }
+                })
+                .populate('method')
+                .sort({ fecha: 1 });
 
             } else {
-                // Si es un ticket vendido pero no tiene ID de cliente vinculado, traemos solo sus pagos
+                // Si es un ticket vendido pero no tiene ID de cliente vinculado, traemos solo sus pagos válidos
                 ticketsCliente = [ticketDB];
-                pagosCliente = await Payment.find({ ticket: ticketDB._id })
-                    .populate('method')
-                    .sort({ fecha: 1 });
+                pagosCliente = await Payment.find({
+                    ticket: ticketDB._id,
+                    estado: { $in: ['Pendiente', 'Confirmado'] }
+                })
+                .populate('method')
+                .sort({ fecha: 1 });
             }
         }
 
