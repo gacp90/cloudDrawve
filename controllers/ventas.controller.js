@@ -3,14 +3,9 @@ const { response } = require('express');
 const ObjectId = require('mongoose').Types.ObjectId;
 const crypto = require('crypto');
 
-const axios = require('axios');
-
 const Venta = require('../models/ventas.model');
 const Ticket = require('../models/ticket.model');
 const Rifa = require('../models/rifas.model');
-const { generarHtmlTickets } = require('../helpers/mails-templates');
-const { sendMail } = require('../helpers/send-mail');
-const { agregarVentaAColaEnvio } = require('../queues/envio.queue');
 
 /** =====================================================================
  *  GET QUERY
@@ -85,81 +80,6 @@ const getVentaId = async(req, res = response) => {
     }
 
 };
-
-/** =====================================================================
- *  GET ID
-=========================================================================*/
-const verificarVentaWompi = async(req, res = response) => {
-
-    const { id } = req.params;
-
-    try {
-        const ventaDB = await Venta.findById(id)
-            .populate({
-                path: 'rifa',
-                populate: {
-                    path: 'admin',
-                    select: 'name empresa img phone' // Solo traes lo necesario para el soporte o el correo
-                }
-            })
-            .populate('tickets.ticket');
-        if (!ventaDB) {
-            return res.status(404).json({ ok: false, msg: 'Venta no encontrada' });
-        }
-
-        // Si ya está pagada, no consultamos a Wompi, ahorramos recursos
-        if (ventaDB.estado === 'Pagado') {
-            return res.json({ ok: true, estado: 'Pagado', venta: ventaDB });
-        }
-
-        // Consultar a Wompi por referencia
-        // Usamos la Private Key para ver detalles de transacciones
-        const { data } = await axios.get(`https://production.wompi.co/v1/transactions?reference=${id}`, {
-            headers: { Authorization: `Bearer ${process.env.WOMPI_PRV_KEY}` }
-        });
-
-        const transaccion = data.data[0]; // Wompi devuelve un array, tomamos la más reciente
-
-        if (transaccion && transaccion.status === 'APPROVED') {
-            // ACTUALIZACIÓN ATÓMICA
-            ventaDB.estado = 'Pagado';
-            // Aquí puedes guardar el ID de transacción de Wompi para auditoría
-            ventaDB.wompi_id = transaccion.id; 
-            await ventaDB.save();
-
-            // Liberar tickets al estado 'Vendido'
-            const idsTickets = ventaDB.tickets.map(t => t.ticket);
-            await Ticket.updateMany(
-                { _id: { $in: idsTickets } },
-                { $set: { estado: 'Pagado', disponible: false, totalPagado: 4500 } }
-            );
-
-            const html = await generarHtmlTickets(ventaDB);
-            await sendMail(ventaDB.correo, '¡Pago Confirmado!', html, '¡Pago Confirmado!');
-
-            // CREAR ENVIO CON SKYDROPX
-            if (ventaDB.pais === 'Colombia' && !ventaDB.donar) {
-                await agregarVentaAColaEnvio(id);
-                console.log("Venta enviada a la cola de procesamiento asíncrono.");                          
-            }
-
-            return res.json({ ok: true, estado: 'Pagado', venta: ventaDB });
-        }
-
-        // Si llegó aquí y no está aprobado, devolvemos el estado actual (Pendiente/Rechazado)
-        console.log(transaccion);
-        
-        res.json({
-            ok: true,
-            estado: transaccion ? transaccion.status : 'Pendiente',
-            venta: ventaDB
-        });
-
-    } catch (error) {
-        console.log(error);
-        res.status(500).json({ ok: false, msg: 'Error al verificar pago' });
-    }
-}
 
 /** =====================================================================
  *  CREATE
@@ -458,6 +378,5 @@ module.exports = {
     getVentas,
     getVentaId,
     createVenta,
-    updateVenta,
-    verificarVentaWompi
+    updateVenta
 };

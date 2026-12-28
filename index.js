@@ -1,14 +1,11 @@
 //Env
 require('dotenv').config();
-require('./queues/envio.worker');
 
 const path = require('path');
 
 const express = require('express');
 const cors = require('cors');
 const bodyParser = require('body-parser');
-
-const {verifyWompi} = require('./cron/verify-wompi');
 
 // const validateHost = require('./middlewares/validateHost');
 
@@ -60,8 +57,3 @@ app.get('*', (req, res) => {
 app.listen(process.env.PORT, () => {
     console.log('Servidor Corriendo en el Puerto', process.env.PORT);
 });
-
-// CRONS JOBS
-if (process.env.WOMPI === 'true') {
-    verifyWompi();    
-}
